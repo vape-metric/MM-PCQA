@@ -1,6 +1,7 @@
 import torch.nn as nn
 import torch.nn.functional as F
-from utils.pointnet2_utils import PointNetSetAbstractionMsg, PointNetSetAbstraction
+# fork: utils/pointnet2_utils.py, loaded under a name of its own (mm_pcqa_modules.py)
+from mm_pcqa_modules import PointNetSetAbstractionMsg, PointNetSetAbstraction
 import torch
 import torch.utils.model_zoo as model_zoo
 

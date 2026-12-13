@@ -18,11 +18,12 @@ def pc_normalize(pc):
     pc = pc / m
     return pc
 
-def farthest_point_sample(point, patch_size):
+def farthest_point_sample(point, patch_size, rng=np.random):
     """
     Input:
         xyz: pointcloud data, [N, D]
         npoint: number of samples
+        rng: the generator of the random draws (fork: NumPy's global one by default, as upstream)
     Return:
         centroids: sampled pointcloud index, [npoint, D]
     """
@@ -31,13 +32,13 @@ def farthest_point_sample(point, patch_size):
     #npoint = int(N/patch_size) + 1
     npoint = 6
     if N < npoint:
-        idxes = np.hstack((np.tile(np.arange(N), npoint//N), np.random.randint(N, size=npoint%N)))
+        idxes = np.hstack((np.tile(np.arange(N), npoint//N), rng.randint(N, size=npoint%N)))
         return point[idxes, :]
 
     xyz = point[:,:3]
     centroids = np.zeros((npoint,))
     distance = np.ones((N,)) * 1e10
-    farthest = np.random.randint(0, N)
+    farthest = rng.randint(0, N)
     for i in range(npoint):
         centroids[i] = farthest
         centroid = xyz[farthest, :]
@@ -50,12 +51,18 @@ def farthest_point_sample(point, patch_size):
 
 def knn_patch(pcd_name, patch_size = 2048):
     pcd = o3d.io.read_point_cloud(pcd_name)
+    return cloud_patches(np.array(pcd.points), patch_size)
+
+
+def cloud_patches(points, patch_size = 2048, rng = np.random):
+    # fork: knn_patch's body on a cloud's coordinates in memory, the first anchor drawn from rng
+    pcd = o3d.geometry.PointCloud()
     # nomalize pc and set up kdtree
-    points = pc_normalize(np.array(pcd.points))
+    points = pc_normalize(points)
     pcd.points = o3d.utility.Vector3dVector(points)
     kdtree = o3d.geometry.KDTreeFlann(pcd)
 
-    fps_point = farthest_point_sample(points,patch_size)
+    fps_point = farthest_point_sample(points,patch_size,rng)
     
     
     point_size = fps_point.shape[0]
@@ -104,6 +111,11 @@ def ply2projections(objname):
     start = time.time()
     print(objname)
     pcd = o3d.io.read_point_cloud(objname)
+    return cloud_projections(pcd)
+
+
+def cloud_projections(pcd):
+    # fork: ply2projections' body on a cloud in memory
     vis = o3d.visualization.Visualizer()
 
 
@@ -137,13 +149,8 @@ def ply2projections(objname):
     
     
 
-def main(config):
-    #get the projections and patches
-    imgs = ply2projections(config.objname)
-    print('Projections generated.')
-    patches = knn_patch(config.objname)
-    print('Patches generated.')
-
+def network_inputs(imgs, patches):
+    # fork: main's preprocessing of the 4 projections and the 6 patches, shared with score_cloud.py
     transformations_test = transforms.Compose([transforms.CenterCrop(224),transforms.ToTensor(),\
                 transforms.Normalize(mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225])])
     #transformed_imgs = [img_num,color channel,crop_size,crop_size]
@@ -159,6 +166,16 @@ def main(config):
     transformed_patches = torch.zeros([6, 3, 2048])
     for i in range(6):
         transformed_patches[i] = torch.from_numpy(patches[i]).transpose(0,1)
+    return transformed_imgs, transformed_patches
+
+
+def main(config):
+    #get the projections and patches
+    imgs = ply2projections(config.objname)
+    print('Projections generated.')
+    patches = knn_patch(config.objname)
+    print('Patches generated.')
+    transformed_imgs, transformed_patches = network_inputs(imgs, patches)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
@@ -167,7 +184,7 @@ def main(config):
     # # load ckpt
     model = MM_PCQAnet()
     print('Using model: MM-PCQA')
-    model.load_state_dict(torch.load(config.ckpt_path))
+    model.load_state_dict(torch.load(config.ckpt_path, map_location=device))
     print('Load the trained weights.')
     model = model.to(device)
     
